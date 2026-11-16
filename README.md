@@ -27,7 +27,7 @@ Three files coordinate the catalog:
 
 ## The studio: sign in and edit
 
-The browser editor at [`/admin/`](https://inquiredu.org/admin/) manages projects, photographs, writing, song lists, and the introduction. It uses the site's early-winter palette and follows the same desk lamp: slate night with the lamp off, snow with it on. It uses **Sign in with GitHub** for the inquiredu owner. GitHub login is configured. The [authentication guide](auth/README.md) records the current service and recovery setup. The public page stays open to visitors.
+The browser editor at [`/admin/`](https://inquiredu.org/admin/) manages projects, photographs, writing, song lists, and the introduction. It uses the site's early-winter palette and follows the same desk lamp: slate night with the lamp off, snow with it on. It uses **Sign in with GitHub** for the inquiredu owner. GitHub login is configured. The [authentication guide](auth/README.md) records the current service and recovery setup. Its Worker can be deployed from GitHub with the [**Deploy studio Worker** action](auth/README.md#deploy-from-github). The public page stays open to visitors.
 
 **Add a project** opens a searchable repository picker. It combines live public repositories, repositories available to the current GitHub sign-in, and the private saved repository index. Existing shelf entries reopen for editing without duplicates; a new selection fills a hidden draft with its title, description, link, and topics. Review it before publishing. **Add without a repository** keeps manual project creation available. Private repositories outside the app’s approved access depend on the saved index and its checked date.
 
