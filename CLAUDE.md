@@ -2,6 +2,18 @@
 
 Sean Beaverson's creative portfolio and its private editor, the Studio (`/admin/`). Plain HTML, CSS and JavaScript modules, with no build step and no packages to install. This repository is public, and Pages serves its files, including this one. Keep private catalog details, keys and unpublished drafts out of it.
 
+## What makes it Sean's
+
+Each part of the collection is an object that does its job: a slide projector, a catalog terminal, a cassette deck, a tube television. The look earns its place by being useful. These choices came from trying the alternatives:
+
+- **The page scrolls down.** A sideways strip of rooms was built and taken out, because it did not feel right in use.
+- **Photographs stay whole and in the page.** They are never cropped, and they have no separate focus view.
+- **Objects keep their materials.** Handwritten labels are for Sean's own recordings, and playlists look like mixtapes. The television's cabinet stays wood in every season.
+- **Color comes from the season and the lamp.** Use the color variables in `assets/winter.css`. Winter is the default, and autumn still has to work.
+- **Visitors start the sound.** Opening a case, closing it or changing the view never starts or interrupts the music.
+
+The deck and the television are where this began, not a pattern to repeat. For something new, show Sean three different ideas before building one, including one he would not expect.
+
 ## Two separate deployments
 
 - **The site and Studio pages** go live on GitHub Pages when `main` changes. Merging is publishing.
@@ -23,10 +35,12 @@ Leave these files to the tools that write them. A hand edit can be overwritten b
 
 ## Before opening a pull request
 
-1. Run `node --test tests/*.test.mjs`. The same command runs on every pull request. It needs no keys and no network.
+1. Run both sets of checks. They also run on every pull request, and need no keys.
+   - `node --test tests/*.test.mjs` covers the Studio, login, AI, feeds and privacy rules.
+   - `node --test tests/page/check.mjs` opens the site in a browser at phone and laptop size and uses it. It needs Playwright. If you change how a visitor uses something, add that to this file.
 2. If you changed a script or stylesheet, update its `?v=` number everywhere it is loaded: `index.html`, `admin/index.html` and every module that imports it. Otherwise returning visitors can keep the old file.
 3. For anything visible, look at it at phone and laptop widths. Preview with `python3 -m http.server 8082 --bind 127.0.0.1`. Open `/admin/?preview=1` for the Studio with publishing turned off.
-4. Check that it works by keyboard and with reduced motion, and that no music or video plays by itself.
+4. Meet WCAG 2.1 AA: keyboard, contrast, labels and reduced motion.
 
 ## Read when you need it
 
