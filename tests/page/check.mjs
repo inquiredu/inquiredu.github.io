@@ -97,6 +97,35 @@ for (const [size, viewport] of Object.entries(sizes)) {
     await close();
   });
 
+  test(`${size}: a chord in Chord Listener can be strummed`, async () => {
+    const {page, problems, close} = await visit('/chord-listener/', viewport, '#go');
+    assert.equal(await page.locator('.how').isVisible(), false, 'it explains strumming before there is a chord');
+    await page.evaluate(() => {
+      localStorage.setItem('chord-listener-v1', JSON.stringify({songs: [{id: 'test', title: 'Test song', elapsed: 8, t0: null,
+        segs: [{t0: 0, t1: 4, root: 9, q: 'min'}, {t0: 4, t1: 8, root: 7, q: 'maj'}]}], shift: 0, mode: 'rock', split: true, count: 1}));
+    });
+    await page.addInitScript(() => {
+      window.plucks = 0;
+      const start = AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start = function (...when) { window.plucks++; return start.apply(this, when); };
+    });
+    await page.reload();
+    const chord = page.locator('.play').first();
+    await chord.waitFor();
+    assert.equal(await page.evaluate(() => window.plucks), 0, 'a chord sounded before anyone touched it');
+    await chord.press('Enter');
+    await page.waitForFunction(() => window.plucks === 5); // A minor leaves the low string out
+    const box = await chord.boundingBox();
+    await page.mouse.move(box.x + 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2, {steps: 12});
+    await page.mouse.up();
+    await page.waitForFunction(() => window.plucks === 11); // a drag crosses all six, and the unused one thuds
+    assert.ok(await fits(page), 'the chords make the page scroll sideways');
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
   test(`${size}: the Studio preview opens`, async () => {
     const {page, problems, close} = await visit('/admin/?preview=1', viewport, '.item');
     assert.ok(await fits(page), 'the Studio scrolls sideways');
