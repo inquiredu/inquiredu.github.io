@@ -9,7 +9,7 @@
   :root {
     --bg: #191614; --panel: #e9dfc8; --panel-2: #ddd1b5; --edge: #b9ab8a;
     --ink: #2a2420; --soft: #6b6156; --screen: #0f0c09; --amber: #ffb23e;
-    --amber-dim: #6e4c14; --red: #d8402f; --card: #f4eedf; --line: #d6cab0;
+    --amber-dim: #6e4c14; --red: #d8402f; --card: #f4eedf; --ring: #a4500a; --line: #d6cab0;
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Roboto Mono", monospace;
     --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     --cond: "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", var(--sans);
@@ -72,14 +72,23 @@
   /* the set list */
   .setbar { display: flex; align-items: center; gap: 8px; margin: 22px 4px 10px; color: #efe6d2; }
   .setbar h2 { font: 700 14px/1 var(--cond); letter-spacing: .22em; text-transform: uppercase; margin: 0; flex: 1; }
-  .ghost { border: 1px solid #6b6156; background: transparent; color: #efe6d2; border-radius: 10px; min-height: 40px; padding: 0 12px; font-size: 14px; }
+  .ghost { border: 1px solid #6b6156; background: transparent; color: #efe6d2; border-radius: 10px; min-height: 44px; padding: 0 12px; font-size: 14px; }
   .song { background: var(--card); border-radius: 16px; padding: 14px; margin-bottom: 12px; }
   .songhead { display: flex; align-items: baseline; gap: 10px; }
   .title { flex: 1; min-width: 0; border: 0; border-bottom: 1px dashed var(--edge); background: transparent; font: 700 20px/1.2 var(--cond); padding: 4px 0; border-radius: 0; }
   .key { font: 12px/1.2 var(--mono); color: var(--soft); white-space: nowrap; }
-  .shapes { display: flex; gap: 6px; overflow-x: auto; padding: 12px 0 6px; scrollbar-width: thin; }
-  .shapes figure { margin: 0; flex: none; text-align: center; color: var(--ink); }
-  .shapes figcaption { font: 700 15px/1.2 var(--cond); }
+  .shapes { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; padding: 12px 0 6px; }
+  .shapes:empty { padding: 0; }
+  .play { display: block; min-width: 0; margin: 0; padding: 4px 0 8px; border: 0; border-radius: 12px; background: transparent; color: var(--ink);
+    text-align: center; touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .play svg { display: block; width: 100%; height: auto; pointer-events: none; }
+  .play .neck, .play .nm { display: block; pointer-events: none; }
+  .play .nm { font: 700 17px/1.2 var(--cond); }
+  .play .str.on { stroke: var(--ring); opacity: 1; }
+  .play .blur { fill: var(--ring); opacity: .22; }
+  @media (hover: hover) { .play:hover { background: #fffaf0; } }
+  section:not(:has(.play)) > .how { display: none; }
+  .how { margin: -2px 4px 10px; color: #cfc4ad; font-size: 14px; }
   .chart { margin: 8px 0 0; padding: 10px; background: #fffaf0; border: 1px solid var(--line); border-radius: 10px;
     font: 13px/1.7 var(--mono); overflow-x: auto; white-space: pre; min-height: 44px; }
   .chart.empty { color: var(--soft); white-space: normal; font-family: var(--sans); font-size: 14px; }
@@ -144,9 +153,11 @@
   <section aria-label="Chord charts">
     <div class="setbar">
       <h2>Set list</h2>
+      <button type="button" class="ghost" id="quiet" aria-pressed="true">Sound on</button>
       <button type="button" class="ghost" id="copyAll">Copy all</button>
       <button type="button" class="ghost" id="clear">Clear</button>
     </div>
+    <p class="how">Drag across a chord’s strings to strum it: slow is soft, fast is loud. Tap for the whole chord.</p>
     <div id="songs"></div>
   </section>
 
@@ -154,6 +165,7 @@
     <summary>What it hears well, and what it misses</summary>
     <p>It works best with the speaker a foot or two from the microphone at an ordinary listening volume. It names the chord the whole band adds up to, so a busy solo, a drum break or a loud vocal can pull it off for a moment.</p>
     <p>Each box in a chart is one chord change, not one bar. Changes quicker than about half a second slip past. The fingerings are one common shape for each chord, not necessarily the one played on the record.</p>
+    <p>To play a chord, drag across its strings, and keep going to run into the next one. Tapping the left side strums down and the right side strums up. Rest a finger on a ringing chord to quiet it. On a keyboard, Enter strums, 1 to 6 pick single strings, Shift plays harder and Escape quiets. If a phone stays silent, check its ring switch and volume. While you play, listening pauses so your strumming doesn’t end up in the chart.</p>
     <p>Charts are kept in this browser on this device. Nothing is recorded or sent anywhere; the sound is analyzed here and discarded.</p>
   </details>
 </main>
@@ -467,6 +479,119 @@
 })(typeof self !== 'undefined' ? self : this);
 </script>
 
+<script id="strings">
+/* The guitar's strings. Pure functions: no DOM, no audio APIs.
+   One quantity runs everything: how far a string is pulled when it is let go (0 to 1). */
+(function (root) {
+  'use strict';
+  const RATE = 32000, ENV_HZ = 50, SLIP = 0.42, FADE = 0.03, ATTACK = 0.005;
+  const TUNING = [40, 45, 50, 55, 59, 64];
+  const clamp = function (x, a, b) { return Math.max(a, Math.min(b, x)); };
+  const hz = function (midi) { return 440 * Math.pow(2, (midi - 69) / 12); };
+
+  /* Strings crossed per second to pull. About 5 is a slow drag, 90 a hard strum. */
+  function pullFor(speed) { return 0.25 + 0.75 * clamp(Math.log(Math.max(speed, 0.01) / 5) / Math.log(18), 0, 1); }
+
+  /* What a pull sounds like: level, top end, and how sharp the stretched string starts. */
+  function voiceFor(pull) { return { amp: 0.3 * Math.pow(pull, 1.25), cutoff: 700 * Math.pow(13, pull), sharp: 1 + 0.009 * pull * pull }; }
+
+  /* One plucked string (Karplus-Strong): a burst of noise going round a loop as long as the note.
+     Returns the samples and their loudness over time, which the drawing reads. */
+  function pluck(midi, dead) {
+    const f = hz(midi), high = clamp((midi - 40) / 30, 0, 1);
+    const t60 = dead ? 0.09 : 6.5 - 3 * high, secs = dead ? 0.2 : 4.6 - 1.4 * high;
+    const n = Math.floor(RATE * secs), out = new Float32Array(n);
+    const s = dead ? 0.5 : 0.28 + 0.12 * high, period = RATE / f - s;
+    let N = Math.floor(period), ap = period - N;
+    if (ap < 0.1) { N--; ap++; }
+    const c = (1 - ap) / (1 + ap), g = Math.pow(10, -3 / (f * t60));
+    let seed = midi * 7919 + 17;
+    const rnd = function () { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 1073741824 - 1; };
+    const raw = new Float32Array(N), line = new Float32Array(N), pick = Math.max(1, Math.round(N * 0.17));
+    let lp = 0, mean = 0;
+    for (let i = 0; i < N; i++) { lp += 0.6 * (rnd() - lp); raw[i] = lp; }
+    for (let i = 0; i < N; i++) { line[i] = raw[i] - raw[(i - pick + N) % N]; mean += line[i] / N; }
+    for (let i = 0; i < N; i++) line[i] -= mean;
+    let p = 0, last = 0, ax = 0, ay = 0, peak = 0;
+    for (let i = 0; i < n; i++) {
+      const x = line[p]; out[i] = x;
+      const y = g * ((1 - s) * x + s * last); last = x;
+      ay = c * y + ax - c * ay; ax = y;
+      line[p] = ay; p = p + 1 === N ? 0 : p + 1;
+      peak = Math.max(peak, Math.abs(x));
+    }
+    const tail = Math.min(n, Math.floor(RATE * (dead ? 0.05 : 0.5)));
+    for (let i = 0; i < n; i++) out[i] *= 0.9 / peak * Math.min(1, (n - 1 - i) / tail);
+    const hop = RATE / ENV_HZ, env = new Float32Array(Math.ceil(n / hop) + 1);
+    let top = 0;
+    for (let k = 0; k * hop < n; k++) {
+      let e = 0; const a = k * hop, b = Math.min(n, a + hop);
+      for (let i = a; i < b; i++) e += out[i] * out[i];
+      env[k] = Math.sqrt(e / (b - a)); top = Math.max(top, env[k]);
+    }
+    for (let k = 0; k < env.length; k++) env[k] /= top;
+    return { samples: out, env: env, secs: secs };
+  }
+
+  /* How far a voice is swinging at time t, 0 to 1. The sound and the drawing agree because this reads the sound. */
+  function level(v, t) {
+    const a = t - v.start; if (a < 0 || a >= v.secs) return 0;
+    const k = a * ENV_HZ, i = Math.floor(k);
+    const e = v.env[i] + ((v.env[i + 1] || 0) - v.env[i]) * (k - i);
+    const off = v.end == null ? 1 : clamp(1 - (t - v.end) / v.fade, 0, 1);
+    return v.pull * e * Math.min(1, a / ATTACK) * off;
+  }
+
+  /* A finger over the strings. Position u is counted in strings: 0 is low E, 5 is high E.
+     A string is caught as the finger passes it and slips free a little beyond. */
+  function createHand(u, t) {
+    const side = function (x, i) { return x - i > SLIP ? 1 : x - i < -SLIP ? -1 : 0; };
+    const from = [], u0 = u; let speed = 0, travel = 0;
+    for (let i = 0; i < 6; i++) from.push(side(u, i));
+    return {
+      move: function (x, now) {
+        const d = x - u, dt = Math.max(0.001, now - t), dir = d < 0 ? -1 : 1, out = [];
+        const inst = Math.abs(d) / dt, k = travel ? 1 - Math.exp(-dt / 0.02) : 1;
+        speed += (inst - speed) * k;
+        for (let j = 0; j < 6; j++) {
+          const i = dir > 0 ? j : 5 - j, s = side(x, i);
+          if (s === 0 || s === from[i]) continue;
+          if (from[i] === 0 && Math.abs(x - u0) < 0.5) continue; /* a wobbly tap is still a tap */
+          out.push({ string: i, dir: dir, pull: pullFor(speed), t: t + dt * clamp((i + dir * SLIP - u) / (d || 1), 0, 1) });
+          from[i] = s;
+        }
+        travel += Math.abs(d); u = x; t = now;
+        return out;
+      },
+      /* the string under the finger and how far it is bent, in strings */
+      caught: function () {
+        for (let i = 0; i < 6; i++) {
+          const off = from[i] === 0 ? u - u0 : u - i;
+          if (from[i] === 0 || (Math.abs(u - i) <= SLIP && off * from[i] < 0)) return { string: i, off: clamp(off, -SLIP, SLIP) };
+        }
+        return null;
+      },
+      travel: function () { return travel; }
+    };
+  }
+
+  /* A whole chord from one tap or key: muted strings skipped, strings a little uneven, as a hand is. */
+  function strum(frets, dir, pull, rand) {
+    const out = []; let at = 0;
+    for (let j = 0; j < 6; j++) {
+      const i = dir > 0 ? j : 5 - j; if (frets[i] < 0) continue;
+      out.push({ string: i, dir: dir, pull: clamp(pull * (0.94 + 0.12 * rand()), 0, 1), t: at });
+      at += (0.03 - 0.018 * pull) * (0.85 + 0.3 * rand());
+    }
+    return out;
+  }
+
+  const api = { RATE: RATE, SLIP: SLIP, FADE: FADE, ATTACK: ATTACK, TUNING: TUNING, hz: hz, pullFor: pullFor,
+    voiceFor: voiceFor, pluck: pluck, level: level, createHand: createHand, strum: strum };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.GuitarStrings = api;
+})(typeof self !== 'undefined' ? self : this);
+</script>
+
 <script>
 (function () {
   'use strict';
@@ -497,14 +622,20 @@
   const tracker = Core.createTracker({ mode: st.mode, gateDb: GATE });
 
   /* ---------- drawing ---------- */
-  function diagram(frets, label) {
+  function diagram(frets, label, play) {
     const pos = frets.filter(function (f) { return f > 0; });
     const max = pos.length ? Math.max.apply(null, pos) : 0, min = pos.length ? Math.min.apply(null, pos) : 1;
     const base = max <= 4 ? 1 : min, rows = Math.max(4, max - base + 1);
     const x0 = 12, dx = 12, y0 = 22, dy = 15, w = x0 + dx * 5 + 30, h = y0 + dy * rows + 6;
-    let s = '<svg viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '" role="img" aria-label="' + label +
+    let s = play ? '<svg viewBox="-16 0 116 ' + (h + 14) + '" aria-hidden="true" fill="none" stroke="currentColor">'
+      : '<svg viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '" role="img" aria-label="' + label +
       ' fingering, low string first: ' + Core.shapeText(frets) + '" fill="none" stroke="currentColor">';
-    for (let i = 0; i < 6; i++) s += '<line x1="' + (x0 + i * dx) + '" y1="' + y0 + '" x2="' + (x0 + i * dx) + '" y2="' + (y0 + dy * rows) + '" stroke-width="1" opacity=".7"/>';
+    /* On a playable diagram the strings run on past the last fret, and each swings from the fret that holds it. */
+    for (let i = 0; i < 6; i++) if (play) {
+      const x = x0 + i * dx, y1 = y0 + dy * rows + 16, top = frets[i] > 0 ? y0 + (frets[i] - base + 1) * dy : y0;
+      s += '<path class="blur" stroke="none"/><path class="str" opacity=".7" stroke-width="1" d="M' + x + ' ' + y0 + 'V' + y1 +
+        '" data-x="' + x + '" data-y0="' + y0 + '" data-top="' + top + '" data-y1="' + y1 + '"/>';
+    } else s += '<line x1="' + (x0 + i * dx) + '" y1="' + y0 + '" x2="' + (x0 + i * dx) + '" y2="' + (y0 + dy * rows) + '" stroke-width="1" opacity=".7"/>';
     for (let r = 0; r <= rows; r++) s += '<line x1="' + x0 + '" y1="' + (y0 + r * dy) + '" x2="' + (x0 + 5 * dx) + '" y2="' + (y0 + r * dy) + '" stroke-width="1" opacity=".7"/>';
     if (base === 1) s += '<line x1="' + (x0 - 0.5) + '" y1="' + (y0 - 1) + '" x2="' + (x0 + 5 * dx + 0.5) + '" y2="' + (y0 - 1) + '" stroke-width="3.5"/>';
     else s += '<text x="' + (x0 + 5 * dx + 7) + '" y="' + (y0 + dy * 0.5 + 4) + '" font-size="11" font-family="ui-monospace,Menlo,monospace" fill="currentColor" stroke="none">' + base + 'fr</text>';
@@ -515,6 +646,292 @@
       else s += '<circle cx="' + x + '" cy="' + (y0 + (f - base + 0.5) * dy) + '" r="4.6" fill="currentColor" stroke="none"/>';
     });
     return s + '</svg>';
+  }
+
+  /* ---------- the guitar ---------- */
+  /* One guitar with six strings, shared by every diagram: a new pluck on a string ends its old note,
+     and a new chord stops the last one. It keeps its own audio context because the listener opens and closes
+     its context with the microphone. */
+  const Str = window.GuitarStrings;
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const guitar = (function () {
+    const notes = {}, toWarm = [];
+    let ctx = null, bus = null, out = null, voices = [], waiting = [], idle = 0, warming = false, lastHeard = -9;
+
+    function note(midi, dead) {
+      const k = midi + (dead ? 'x' : '');
+      if (!notes[k]) {
+        const n = notes[k] = Str.pluck(midi, dead);
+        n.buffer = null;
+      }
+      return notes[k];
+    }
+    /* Work the notes out ahead of time, one at a time, so the first strum isn't late. */
+    function warm(frets) {
+      if (!(window.AudioContext || window.webkitAudioContext)) return;
+      frets.forEach(function (f, i) { toWarm.push([Str.TUNING[i] + Math.max(0, f), f < 0]); });
+      if (warming) return;
+      warming = true;
+      const later = window.requestIdleCallback || function (fn) { setTimeout(fn, 16); };
+      later(function step() {
+        let made = false;
+        while (toWarm.length && !made) { const w = toWarm.shift(); made = !notes[w[0] + (w[1] ? 'x' : '')]; note(w[0], w[1]); }
+        if (toWarm.length) later(step); else warming = false;
+      });
+    }
+    /* Strings, then the wooden box, then a limiter with headroom. */
+    function build(c) {
+      const input = c.createGain(), low = c.createBiquadFilter(), box = c.createBiquadFilter(), wood = c.createBiquadFilter();
+      const lim = c.createDynamicsCompressor(), end = c.createGain();
+      low.type = 'highpass'; low.frequency.value = 65;
+      box.type = 'peaking'; box.frequency.value = 108; box.Q.value = 1.6; box.gain.value = 4;
+      wood.type = 'peaking'; wood.frequency.value = 215; wood.Q.value = 1.2; wood.gain.value = 3;
+      lim.threshold.value = -12; lim.ratio.value = 12; lim.knee.value = 6; lim.attack.value = 0.002; lim.release.value = 0.15;
+      input.connect(low); low.connect(box); box.connect(wood); wood.connect(lim); lim.connect(end); end.connect(c.destination);
+      return { input: input, end: end };
+    }
+    /* An iPhone's silent switch mutes a web page's sound unless the page says it is playing music (iOS 17 and later). */
+    function route(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) {} }
+    function open() {
+      if (!audio) route('playback');
+      if (!ctx) {
+        const Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx) return;
+        ctx = new Ctx({ latencyHint: 'interactive' });
+        const b = build(ctx); bus = b.input; out = b.end; out.gain.value = st.quiet ? 0 : 0.8;
+        ctx.onstatechange = release;
+      }
+      clearTimeout(idle);
+      idle = setTimeout(rest, 20000);
+      if (ctx.state !== 'running') { const p = ctx.resume(); if (p) p.then(release, function () {}); }
+    }
+    function rest() { if (ctx && !waiting.length && !ringing()) ctx.suspend(); }
+    /* The microphone can change the sound hardware under an open context, so start a fresh one with it. */
+    function reopen() {
+      if (!ctx) return;
+      const old = ctx; hush(); old.onstatechange = null; clearTimeout(idle);
+      setTimeout(function () { old.close(); }, 120);
+      ctx = null; voices = []; waiting = [];
+    }
+    const now = function () { return ctx ? ctx.currentTime : 0; };
+
+    function sound(v) {
+      const c = ctx, n = v.note, how = Str.voiceFor(v.pull);
+      if (!n.buffer) { n.buffer = c.createBuffer(1, n.samples.length, Str.RATE); n.buffer.getChannelData(0).set(n.samples); }
+      const src = c.createBufferSource(), lp = c.createBiquadFilter(), amp = c.createGain(), stop = c.createGain();
+      const tune = 1 + (Math.random() - 0.5) * 0.002;
+      src.buffer = n.buffer;
+      src.playbackRate.setValueAtTime(tune * how.sharp, v.start);
+      src.playbackRate.exponentialRampToValueAtTime(tune, v.start + 0.12);
+      lp.type = 'lowpass'; lp.Q.value = 0.4; lp.frequency.value = how.cutoff * (0.92 + Math.random() * 0.16);
+      amp.gain.setValueAtTime(0, v.start); amp.gain.linearRampToValueAtTime(how.amp * (v.dead ? 0.5 : 1), v.start + Str.ATTACK);
+      src.connect(lp); lp.connect(amp); amp.connect(stop); stop.connect(bus);
+      src.start(v.start);
+      v.src = src; v.stop = stop;
+      src.onended = function () { stop.disconnect(); };
+    }
+    function end(v, t, fade) {
+      if (v.end != null) return;
+      v.end = t; v.fade = fade;
+      v.stop.gain.setValueAtTime(1, t); v.stop.gain.linearRampToValueAtTime(0, t + fade);
+      v.src.stop(t + fade + 0.01);
+    }
+    /* Plucks carry times in seconds; `base` is the moment that should sound now. */
+    function play(fig, plucks, base) {
+      if (!plucks.length) return;
+      waiting.push({ fig: fig, plucks: plucks, base: base, when: performance.now() / 1000 });
+      open();
+      release(); redraw();
+    }
+    /* The 6 ms leaves room for each note's opening ramp; without it the start is late and clicks.
+       A phone only lets sound start when the first finger lifts. Until then the strings stay pulled. */
+    function release() {
+      if (!ctx || ctx.state !== 'running' || !waiting.length) { redraw(); return; }
+      const t0 = now() + 0.006, first = waiting[0].when;
+      waiting.forEach(function (w) {
+        w.plucks.forEach(function (p) {
+          const f = w.fig.frets[p.string], dead = f < 0, at = t0 + Math.max(0, w.when - first + p.t - w.base);
+          voices.forEach(function (o) {
+            if (o.string === p.string) end(o, at, Str.FADE); else if (o.fig !== w.fig) end(o, at, 0.06);
+          });
+          const n = note(Str.TUNING[p.string] + Math.max(0, f), dead);
+          const v = { fig: w.fig, string: p.string, dir: p.dir, pull: dead ? p.pull * 0.4 : p.pull, dead: dead,
+            start: at, note: n, env: n.env, secs: n.secs, end: null, fade: 0 };
+          sound(v); voices.push(v);
+        });
+      });
+      waiting = [];
+      redraw();
+    }
+    function hush(string, fig) {
+      voices.forEach(function (v) { if (string == null || (v.string === string && v.fig === fig)) end(v, now() + 0.006, 0.08); });
+    }
+    function prune() { const t = now(); voices = voices.filter(function (v) { return t < v.start + v.secs && (v.end == null || t < v.end + v.fade); }); }
+    function ringing() { prune(); return voices.some(function (v) { return Str.level(v, now()) > 0.01 || now() < v.start; }); }
+    function read(fig, string) {
+      const t = now(); let best = null, lv = 0;
+      voices.forEach(function (v) { if (v.fig === fig && v.string === string) { const l = Str.level(v, t); if (l > lv) { lv = l; best = v; } } });
+      if (best) return { level: lv, dir: best.dir, age: t - best.start };
+      const held = waiting.some(function (w) { return w.fig === fig && w.plucks.some(function (p) { return p.string === string; }); });
+      return { level: 0, held: held };
+    }
+    return { play: play, open: open, hush: hush, ringing: ringing, read: read, warm: warm, reopen: reopen, route: route,
+      drop: function () { waiting = []; },
+      busy: function () { prune(); return voices.length > 0 || waiting.length > 0; },
+      /* true while the microphone would hear these strings instead of the record */
+      heard: function () { const t = performance.now() / 1000; if (!st.quiet && ringing()) lastHeard = t; return t - lastHeard < 0.5; },
+      setQuiet: function () { if (ctx) out.gain.setTargetAtTime(st.quiet ? 0 : 0.8, now(), 0.015); } };
+  })();
+
+  /* ---------- playing the diagrams ---------- */
+  const figs = new Set(), hands = new Map();
+  let drawing = 0, lastTouch = -1e9;
+  function redraw() { if (!drawing) drawing = requestAnimationFrame(draw); }
+  function draw() {
+    drawing = 0;
+    const active = guitar.busy() || hands.size > 0;
+    figs.forEach(function (fig) {
+      if (!fig.el.isConnected) { figs.delete(fig); return; }
+      drawFig(fig);
+    });
+    if (active) redraw();
+  }
+  function drawFig(fig) {
+    let caught = null, y = 0;
+    hands.forEach(function (h) { if (h.fig === fig) { const c = h.hand.caught(); if (c) { caught = c; y = h.y; } } });
+    for (let i = 0; i < 6; i++) {
+      const g = fig.geo[i], el = fig.strings[i], r = guitar.read(fig, i), x = g.x;
+      let d = 'M' + x + ' ' + g.y0 + 'V' + g.y1, blur = '', on = r.level > 0.01;
+      const swing = 4.6 * Math.pow(r.level, 0.6), mid = (g.top + g.y1) / 2;
+      if (caught && caught.string === i) {
+        const py = Math.max(g.top + 4, Math.min(g.y1 - 4, y));
+        d = 'M' + x + ' ' + g.y0 + 'V' + g.top + 'L' + (x + caught.off * g.dx).toFixed(2) + ' ' + py.toFixed(1) + 'L' + x + ' ' + g.y1; on = true;
+      } else if (r.held) on = true;
+      else if (on && !reduced.matches) {
+        /* slowed down so an eye can follow it; the width is the true loudness */
+        const off = r.dir * swing * Math.cos(2 * Math.PI * (8 + i) * r.age);
+        d = 'M' + x + ' ' + g.y0 + 'V' + g.top + 'Q' + (x + 2 * off).toFixed(2) + ' ' + mid + ' ' + x + ' ' + g.y1;
+        blur = 'M' + x + ' ' + g.top + 'Q' + (x + 2 * swing).toFixed(2) + ' ' + mid + ' ' + x + ' ' + g.y1 + 'Q' + (x - 2 * swing).toFixed(2) + ' ' + mid + ' ' + x + ' ' + g.top;
+      }
+      const w = on ? (reduced.matches ? 1.4 + 3 * Math.sqrt(r.level) : 1.6).toFixed(2) : '1';
+      if (fig.last[i] === d + w + blur) continue;
+      fig.last[i] = d + w + blur;
+      el.line.setAttribute('d', d); el.line.setAttribute('stroke-width', w); el.line.setAttribute('class', on ? 'str on' : 'str');
+      el.blur.setAttribute('d', blur);
+    }
+  }
+  function buzz(pull) {
+    if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate(Math.round(4 + 10 * pull));
+  }
+  function strumWhole(fig, dir, pull) {
+    guitar.play(fig, Str.strum(fig.frets, dir, pull, Math.random), 0); buzz(pull);
+  }
+  function place(fig, e) {
+    const m = fig.svg.getScreenCTM(); if (!m) return null;
+    return { u: ((e.clientX - m.e) / m.a - 12) / 12, y: (e.clientY - m.f) / m.d };
+  }
+  function handDown(e, fig) {
+    if (e.button) return;
+    guitar.drop(); guitar.open();
+    const p = place(fig, e); if (!p) return;
+    const h = { fig: fig, hand: Str.createHand(p.u, e.timeStamp / 1000), y: p.y, u: p.u, x: e.clientX, cy: e.clientY, t: e.timeStamp / 1000, played: false, moved: false, hushed: false };
+    hands.set(e.pointerId, h);
+    try { fig.el.setPointerCapture(e.pointerId); } catch (x) {}
+    const c = h.hand.caught(); if (c) guitar.hush(c.string, fig);
+    /* resting a finger on a ringing chord quiets it, as a palm does */
+    if (guitar.ringing()) h.rest = setTimeout(function () { if (!h.moved && !h.played) { h.hushed = true; guitar.hush(); } }, 500);
+    redraw();
+  }
+  function handMove(e) {
+    const h = hands.get(e.pointerId); if (!h) return;
+    const list = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    (list.length ? list : [e]).forEach(function (s) {
+      const t = Math.max(h.t, s.timeStamp / 1000);
+      if (Math.hypot(s.clientX - h.x, s.clientY - h.cy) > 10) h.moved = true;
+      /* carry a sweep on into the next chord */
+      const r = h.fig.el.getBoundingClientRect();
+      if (s.clientX < r.left || s.clientX > r.right || s.clientY < r.top || s.clientY > r.bottom) {
+        const under = document.elementFromPoint(s.clientX, s.clientY), b = under && under.closest('.play');
+        if (b && b.fig && b.fig !== h.fig) {
+          const q = place(b.fig, s), right = s.clientX > r.right;
+          h.fig = b.fig;
+          h.hand = Str.createHand(s.clientX < r.left ? Math.max(6, q.u) : right ? Math.min(-1, q.u) : q.u, h.t);
+        }
+      }
+      const p = place(h.fig, s); if (!p) return;
+      const plucks = h.hand.move(p.u, t); h.y = p.y;
+      if (plucks.length) {
+        h.played = true;
+        guitar.play(h.fig, plucks, plucks[0].t);
+        buzz(plucks[plucks.length - 1].pull);
+      }
+      h.t = t; h.u = p.u;
+    });
+    redraw();
+  }
+  function handUp(e, cancelled) {
+    const h = hands.get(e.pointerId); if (!h) return;
+    hands.delete(e.pointerId); clearTimeout(h.rest); lastTouch = performance.now();
+    if (cancelled) guitar.drop();
+    else {
+      guitar.open();
+      if (!h.played && !h.moved && !h.hushed) strumWhole(h.fig, h.u > 3.5 ? -1 : 1, 0.6);
+    }
+    redraw();
+  }
+  function handKey(e, fig) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const one = /^(?:Digit|Numpad)([1-6])$/.exec(e.code || ''), whole = e.key === 'Enter' || e.key === ' ';
+    if (e.key === 'Escape') { guitar.hush(); return; }
+    if (!one && !whole) return;
+    e.preventDefault(); lastTouch = performance.now();
+    if (e.repeat) return;
+    const pull = e.shiftKey ? 0.95 : 0.6;
+    if (whole) strumWhole(fig, 1, pull);
+    else { guitar.play(fig, [{ string: +one[1] - 1, dir: 1, pull: pull, t: 0 }], 0); buzz(pull); }
+  }
+  function playable(key) {
+    const el = document.createElement('button');
+    el.type = 'button'; el.className = 'play';
+    el.innerHTML = '<span class="neck"></span><span class="nm"></span>';
+    const fig = { el: el, key: key, frets: null, name: null, last: [] };
+    el.fig = fig;
+    el.addEventListener('pointerdown', function (e) { handDown(e, fig); });
+    el.addEventListener('pointermove', handMove);
+    el.addEventListener('pointerup', function (e) { handUp(e, false); });
+    el.addEventListener('pointercancel', function (e) { handUp(e, true); });
+    el.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    el.addEventListener('dragstart', function (e) { e.preventDefault(); });
+    el.addEventListener('keydown', function (e) { handKey(e, fig); });
+    el.addEventListener('keyup', function (e) { if (e.key === ' ') e.preventDefault(); });
+    /* a screen reader's own "activate" arrives as a click with no finger */
+    el.addEventListener('click', function () { if (performance.now() - lastTouch > 500) strumWhole(fig, 1, 0.6); });
+    return fig;
+  }
+  function setFig(fig, frets, name) {
+    if (fig.name === name && String(fig.frets) === String(frets)) return;
+    const refret = String(fig.frets) !== String(frets);
+    fig.name = name; fig.frets = frets;
+    fig.el.querySelector('.nm').textContent = name;
+    fig.el.setAttribute('aria-label', 'Strum ' + name + ', fingering, low string first: ' + Core.shapeText(frets));
+    if (!refret) return;
+    fig.el.querySelector('.neck').innerHTML = diagram(frets, name, true);
+    fig.svg = fig.el.querySelector('svg'); fig.last = [];
+    const lines = fig.svg.querySelectorAll('.str'), blurs = fig.svg.querySelectorAll('.blur');
+    fig.strings = frets.map(function (f, i) { return { line: lines[i], blur: blurs[i] }; });
+    fig.geo = frets.map(function (f, i) { const d = lines[i].dataset; return { x: +d.x, y0: +d.y0, top: +d.top, y1: +d.y1, dx: 12 }; });
+    figs.add(fig); guitar.warm(frets);
+  }
+  /* Keep the diagrams that are already there, so a chord heard mid-strum doesn't pull the strings away. */
+  function renderShapes(box, v) {
+    const have = {};
+    Array.from(box.children).forEach(function (el) { have[el.fig.key] = el; });
+    v.used.forEach(function (s, i) {
+      const key = s.root + s.q, el = have[key] || playable(key).el;
+      delete have[key];
+      setFig(el.fig, shapeOf(s), v.nameOf(s));
+      if (box.children[i] !== el) box.insertBefore(el, box.children[i] || null);
+    });
+    Object.keys(have).forEach(function (k) { have[k].remove(); });
   }
 
   function songView(song, withLive) {
@@ -553,10 +970,7 @@
     const isLive = !!audio && song === curSong();
     const v = songView(song, isLive);
     card.querySelector('.key').textContent = v.keyText;
-    card.querySelector('.shapes').innerHTML = v.used.map(function (s) {
-      const nm = v.nameOf(s);
-      return '<figure>' + diagram(shapeOf(s), nm) + '<figcaption>' + nm + '</figcaption></figure>';
-    }).join('');
+    renderShapes(card.querySelector('.shapes'), v);
     const chart = card.querySelector('.chart');
     if (v.view.length) { chart.className = 'chart'; chart.textContent = Core.chartRows(v.view, v.nameOf); }
     else { chart.className = 'chart empty'; chart.textContent = isLive ? 'Listening for the first chord…' : 'No chords yet. Start listening and play the song.'; }
@@ -566,7 +980,7 @@
     const card = document.createElement('article');
     card.className = 'song'; card.id = song.id;
     card.innerHTML = '<div class="songhead"><input class="title" type="text" aria-label="Song title" maxlength="80"><span class="key"></span></div>' +
-      '<div class="shapes" aria-label="Chord shapes used"></div><div class="chart" tabindex="0" aria-label="Chord chart"></div>' +
+      '<div class="shapes" role="group" aria-label="Chord shapes used, ready to play"></div><div class="chart" tabindex="0" aria-label="Chord chart"></div>' +
       '<div class="songact"><button type="button" class="btn primary" data-act="copy">Copy chart</button>' +
       '<button type="button" class="btn" data-act="del">Delete</button></div>';
     const title = card.querySelector('.title');
@@ -640,6 +1054,13 @@
     const now = a.ctx.currentTime;
     setMeter(f.db);
     let song = curSong();
+    if (guitar.heard()) {
+      const s = tracker.flush(liveTime(song));
+      if (s) { song.segs.push(s); save(); renderSong(song); }
+      silenceSince = null;
+      setLive(null, 'Paused while you play.');
+      return;
+    }
     const sounding = f.db >= GATE;
     if (sounding) {
       const last = song.segs[song.segs.length - 1];
@@ -665,6 +1086,7 @@
       return;
     }
     let stream;
+    guitar.route('auto');
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
     } catch (e) {
@@ -673,6 +1095,7 @@
         : 'The microphone could not be opened' + (e && e.message ? ': ' + e.message : '.'));
       return;
     }
+    guitar.reopen();
     const Ctx = window.AudioContext || window.webkitAudioContext;
     const ctx = new Ctx();
     try { await ctx.resume(); } catch (e) {}
@@ -698,7 +1121,7 @@
     clearInterval(a.timer);
     a.stream.getTracks().forEach(function (t) { t.stop(); });
     try { a.ctx.close(); } catch (e) {}
-    audio = null; save();
+    audio = null; save(); guitar.reopen();
     if (wake) { try { wake.release(); } catch (e) {} wake = null; }
     $('go').textContent = 'Start listening'; $('go').classList.remove('live'); $('led').classList.remove('on');
     setMeter(-99); setLive(null, 'Stopped. Charts are saved below.');
@@ -718,6 +1141,8 @@
     $('modeRock').setAttribute('aria-pressed', String(st.mode === 'rock'));
     $('modeSimple').setAttribute('aria-pressed', String(st.mode === 'simple'));
     $('split').setAttribute('aria-checked', String(!!st.split));
+    $('quiet').textContent = st.quiet ? 'Sound off' : 'Sound on';
+    $('quiet').setAttribute('aria-pressed', String(!st.quiet));
   }
   function setShift(d) { st.shift = Math.max(-6, Math.min(6, st.shift + d)); shown = '\u0000'; save(); syncControls(); st.songs.forEach(renderSong); }
   function setMode(m) { st.mode = m; tracker.setMode(m); shown = '\u0000'; save(); syncControls(); st.songs.forEach(renderSong); }
@@ -726,6 +1151,7 @@
   $('modeRock').addEventListener('click', function () { setMode('rock'); });
   $('modeSimple').addEventListener('click', function () { setMode('simple'); });
   $('split').addEventListener('click', function () { st.split = !st.split; save(); syncControls(); });
+  $('quiet').addEventListener('click', function () { st.quiet = !st.quiet; save(); syncControls(); guitar.setQuiet(); });
   $('go').addEventListener('click', function () { if (audio) stop(); else start(); });
   $('next').addEventListener('click', function () {
     const old = curSong();
