@@ -55,6 +55,8 @@ cd auth
 wrangler deploy
 ```
 
+Or start the **Deploy studio Worker** action from the Actions tab once its [two secrets are set](../auth/README.md#deploy-from-github). It tests, then deploys `main`.
+
 Use the existing Cloudflare configuration and secrets. `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `OPENAI_API_KEY` belong in Cloudflare’s encrypted secrets. `SITE_ORIGIN` and `OWNER_ID` are public configuration. Never substitute an older exported single-file Worker for the current module tree. See [auth/README.md](../auth/README.md) for rebuilding the service and the exact origin/callback.
 
 After a backend deployment, sign in to the studio, run **Test AI connection**, and try one photo suggestion and one repository-backed project suggestion. The authenticated `/ai/config` response should include `enabled: true`, `places: true`, `studio: true`, `repoContext: true`, and `connection: "same-origin-bridge"`. If the README is read but the editor says the service ignored repository details, redeploy the current Worker and verify the capability flag.

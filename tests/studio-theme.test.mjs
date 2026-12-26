@@ -15,3 +15,9 @@ test('the studio follows the public page lamp and loads only the site fonts beyo
   const csp=html.match(/Content-Security-Policy" content="([^"]+)"/)[1];
   assert.match(csp,/script-src 'self';/,'no third-party scripts');assert.match(csp,/style-src 'self' https:\/\/fonts\.googleapis\.com;/);assert.match(csp,/font-src https:\/\/fonts\.gstatic\.com;/);
 });
+test('the Worker deploys only by hand, from main, after tests, with a pinned Wrangler',async()=>{
+  const flow=await read('.github/workflows/deploy-worker.yml');
+  assert.match(flow,/\non:\n  workflow_dispatch:\n\npermissions:\n  contents: read\n/,'only a person starts it');
+  assert.match(flow,/if: github\.ref == 'refs\/heads\/main'/);assert.match(flow,/npx --yes wrangler@\d+\.\d+\.\d+ deploy/);
+  assert.ok(flow.indexOf('node --test')<flow.indexOf('npx --yes wrangler@'),'tests run before the deploy');
+});
